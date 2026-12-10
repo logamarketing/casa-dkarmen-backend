@@ -14,7 +14,9 @@
 --   * No other function, view, trigger or pg_cron job references it.
 --   * No repo, browser bundle or deployed edge function calls it (grep of every
 --     local project incl. the sources of all 9 deployed functions).
---   * No n8n workflow references it (scan of every workflow, 2026-12-09).
+--   * None of the 88 n8n workflows readable through MCP references it (170
+--     total; 82 have MCP access off, 6 of them active, none Karmen). Any call
+--     from those would still show in pg_stat_statements, which has none.
 --   * Voice-agent orders go through api_insert_orden_av_flex(_v2) as postgres;
 --     WhatsApp orders through api_insert_comida / api_insert_desayuno as postgres.
 --
