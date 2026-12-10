@@ -45,18 +45,19 @@ begin
       problems := problems || ('unexpected anon/authenticated-executable definer: ' || r.sig);
     end if;
   end loop;
-  -- 3. SECURITY DEFINER order RPCs stay closed. (api_insert_orden(jsonb) is
-  --    SECURITY INVOKER and still carries the default anon EXECUTE — finding of
-  --    2026-12-09, left as it was: with RLS on `ordenes` and zero policies an
-  --    anon call can write nothing. Reported as a NOTICE, not changed here.)
-  for r in select p.oid::regprocedure::text as sig, p.oid, p.prosecdef from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname = 'public' and p.proname like 'api\_insert\_orden%' loop
+  -- 3. Order RPCs stay closed to anon/authenticated: every api_insert_orden*
+  --    plus the api_insert_comida / api_insert_desayuno wrappers (definer or
+  --    invoker). api_insert_orden(jsonb) was the last open one, closed by
+  --    20261210020000. The owner (postgres) and service_role must keep EXECUTE:
+  --    the WhatsApp bot calls the wrappers as postgres.
+  for r in select p.oid::regprocedure::text as sig, p.oid from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname = 'public'
+              and (p.proname like 'api\_insert\_orden%' or p.proname in ('api_insert_comida', 'api_insert_desayuno')) loop
     if has_function_privilege('anon', r.oid, 'EXECUTE') or has_function_privilege('authenticated', r.oid, 'EXECUTE') then
-      if r.prosecdef then
-        problems := problems || ('definer order RPC open: ' || r.sig);
-      else
-        raise notice 'finding (not changed): invoker order RPC % is anon-executable; RLS blocks its insert', r.sig;
-      end if;
+      problems := problems || ('order RPC open: ' || r.sig);
+    end if;
+    if not has_function_privilege('postgres', r.oid, 'EXECUTE') or not has_function_privilege('service_role', r.oid, 'EXECUTE') then
+      problems := problems || ('order RPC lost postgres/service_role EXECUTE: ' || r.sig);
     end if;
   end loop;
   -- 4. Tables: RLS on, zero policies; tables + views: no privilege at all for anon / authenticated.
