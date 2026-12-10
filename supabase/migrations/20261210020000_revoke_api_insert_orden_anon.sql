@@ -1,0 +1,27 @@
+-- 2026-12-09 — Close the last open order RPC: public.api_insert_orden(jsonb).
+--
+-- Same lock as 2026-08-29 (casa-dkarmen-menu-app migration
+-- 20260829180000_rls_lockdown_customer_data.sql, "third pass"), which revoked
+-- EXECUTE from anon, authenticated and PUBLIC on api_insert_orden_av_flex,
+-- api_insert_orden_av, api_insert_comida and api_insert_desayuno but missed
+-- this one. Before this migration its ACL was
+--   {=X/postgres, postgres=X/postgres, anon=X/postgres, authenticated=X/postgres, service_role=X/postgres}
+-- It is SECURITY INVOKER and writes public.ordenes (RLS on, zero policies), so
+-- an anon call could not insert a row today — but it was one policy away from
+-- an order-forgery hole, so it is closed the same way as its siblings.
+--
+-- Verified before revoking that no legitimate caller uses anon/authenticated:
+--   * pg_stat_statements since 2025-09-05 (0 evictions): every call of
+--     api_insert_orden / api_insert_comida / api_insert_desayuno ran as `postgres`.
+--   * The live WhatsApp bot (n8n "Karmen Comidas v2 — EN VIVO") calls
+--     api_insert_comida / api_insert_desayuno through the Postgres credential
+--     "Casa D Karmen" (FvgWSUM5EC796dgJ, user postgres). Those wrappers are
+--     SECURITY INVOKER and call api_insert_orden as `postgres`, the owner, who
+--     keeps EXECUTE (owner grant postgres=X/postgres is untouched).
+--   * No repo, browser bundle or edge function calls it; edge functions use
+--     service_role, which keeps its explicit grant.
+--
+-- Additive in effect: only removes EXECUTE from PUBLIC, anon, authenticated.
+-- Rollback: scripts/rollback_20261210020000_revoke_api_insert_orden_anon.sql
+
+revoke execute on function public.api_insert_orden(jsonb) from anon, authenticated, public;
