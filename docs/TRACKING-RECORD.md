@@ -11,9 +11,10 @@ All times are America/Mazatlan (Guasave) unless marked UTC. Only `env = 'prod'` 
 | What | When | Effect on the numbers |
 |---|---|---|
 | Tables + `karmen-track` edge function created | 2026-12-09 05:57 (migration) / 06:01 (function v1) | nothing counted yet: no page called it |
-| **Counting + order sources live** (brand site PR #8, order site PR #1) | **2026-12-09, after 16:50 — exact time: _to fill at launch_** | first production rows. Every web order **before** this has `first_touch_source = 'sin dato'` |
+| **Counting + order sources live** (brand site PR #8, order site PR #1) | **2026-12-09 16:59:50** brand / **17:00:09** order (Netlify publish; first prod row 17:00:15) | first production rows. Every web order **before** this has `first_touch_source = 'sin dato'` |
 | First full day counted | **2026-12-10** (`TRACKING_FIRST_DAY` in the report) | the funnel and "pedidos por cada 100 vistas" start here (launch day's orders all came before the launch: the kitchen closes at 16:50) |
-| **Engaged views only** (brand + order site, migration 20261210010000) | **_to fill at publish_** (`ENGAGED_FIRST_DAY` in the report) | a page left within 3 s without a touch stops counting: visits **after** this date are somewhat lower than before it for the same real traffic. That is the rule, not a drop in visitors |
+| **Exclude columns** (migration 20261210010000: `excluded_reason`, `manual_flag`; report views skip flagged rows) | **2026-12-09 17:09:46** | nothing changes until Edgar flags a row |
+| **Engaged views only** (brand PR #9, order PR #2) | **2026-12-09 17:35:14** brand / **17:35:29** order; first full day **2026-12-10** (`ENGAGED_FIRST_DAY`) | a page left within 3 s without a touch stops counting: only 2026-12-09 17:00–17:35 counted every page load; every full day is engaged-only. That is the rule, not a drop in visitors |
 
 ## 2. What each table counts
 

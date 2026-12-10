@@ -18,7 +18,7 @@ import { join } from 'node:path';
 // Both went live AFTER the kitchen closed (16:50), so the day after is the
 // first day fully under each rule; orders on earlier days have no source.
 const TRACKING_FIRST_DAY = '2026-12-10'; // counting + order sources live 2026-12-09 evening
-const ENGAGED_FIRST_DAY = null; // 'YYYY-MM-DD' — first full day of "engaged views only", set when published
+const ENGAGED_FIRST_DAY = '2026-12-10'; // engaged views only live 2026-12-09 17:35 Mazatlan; first full day
 
 // Burst check thresholds (report only). MASB's real busiest minute was 7 views;
 // its crawlers did 25 and 34 per minute, ~1 every 2 s, all direct.
