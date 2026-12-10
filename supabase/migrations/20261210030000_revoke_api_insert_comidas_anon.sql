@@ -1,0 +1,27 @@
+-- 2026-12-09 — Close public.api_insert_comidas(jsonb) (plural) the same way as
+-- api_insert_orden(jsonb) in 20261210020000 and its siblings on 2026-08-29
+-- (casa-dkarmen-menu-app 20260829180000_rls_lockdown_customer_data.sql).
+--
+-- Before this migration its ACL was
+--   {=X/postgres, postgres=X/postgres, anon=X/postgres, authenticated=X/postgres, service_role=X/postgres}
+-- It is a SECURITY INVOKER `language sql` INSERT into public.ordenes (RLS on,
+-- zero policies) stamped proveniencia 'Agente de Voz'. An anon call could not
+-- insert a row today, but it was one policy away from an order-forgery hole.
+--
+-- Verified before revoking that nothing calls it as anon/authenticated:
+--   * pg_stat_statements since 2025-09-05 (0 evictions): zero executions by any
+--     role. Only three CREATE OR REPLACE statements (postgres) mention it.
+--   * No other function, view, trigger or pg_cron job references it.
+--   * No repo, browser bundle or deployed edge function calls it (grep of every
+--     local project incl. the sources of all 9 deployed functions).
+--   * None of the 88 n8n workflows readable through MCP references it (170
+--     total; 82 have MCP access off, 6 of them active, none Karmen). Any call
+--     from those would still show in pg_stat_statements, which has none.
+--   * Voice-agent orders go through api_insert_orden_av_flex(_v2) as postgres;
+--     WhatsApp orders through api_insert_comida / api_insert_desayuno as postgres.
+--
+-- Additive in effect: only removes EXECUTE from PUBLIC, anon, authenticated.
+-- postgres (owner) and service_role keep EXECUTE.
+-- Rollback: scripts/rollback_20261210030000_revoke_api_insert_comidas_anon.sql
+
+revoke execute on function public.api_insert_comidas(jsonb) from anon, authenticated, public;
