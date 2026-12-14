@@ -17,11 +17,14 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
-// Two-var secret rotation, fail-closed — SEPARATE from the gateway's read secret,
-// because write is more sensitive than read. If NEITHER is set, nothing can match
-// and every request is refused.
-const ADMIN_SECRET = Deno.env.get("KARMEN_ADMIN_SECRET") ?? "";
-const ADMIN_SECRET_NEW = Deno.env.get("KARMEN_ADMIN_SECRET_NEW") ?? "";
+// G17 (2026-12-14): every action requires the hub session (x-karmen-session) —
+// the SAME HMAC token the hub's password gate mints via karmen-reports `login`
+// (ADMIN_SESSION_SECRET is project-wide), exactly like karmen-promos and
+// karmen-finanzas. The old x-karmen-admin-secret is no longer read: it was built
+// into the public admin bundle, so it proved nothing about who was calling. The
+// hub is this function's only caller (checked: code, n8n, pg_cron, DB functions).
+// Fail-closed: no ADMIN_SESSION_SECRET → every request is refused.
+const SESSION_SECRET = Deno.env.get("ADMIN_SESSION_SECRET") ?? "";
 
 // Sinaloa (Guasave) is America/Mazatlan: UTC-7, no DST. "Today" MUST be resolved
 // here, never in UTC — after UTC-midnight a UTC date would edit the wrong day.
@@ -37,7 +40,7 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
 
 const corsHeaders: Record<string, string> = {
   "access-control-allow-origin": "*",
-  "access-control-allow-headers": "content-type,x-karmen-admin-secret,authorization,apikey",
+  "access-control-allow-headers": "content-type,x-karmen-session,authorization,apikey",
   "access-control-allow-methods": "POST,OPTIONS",
 };
 
@@ -66,12 +69,29 @@ function logInBackground(event_type: string, payload: Record<string, unknown>) {
   }
 }
 
-// Fail-closed: neither secret set OR no match → unauthorized.
-function isAuthorized(provided: string | null): boolean {
-  if (!provided) return false;
-  if (ADMIN_SECRET && provided === ADMIN_SECRET) return true;
-  if (ADMIN_SECRET_NEW && provided === ADMIN_SECRET_NEW) return true;
-  return false;
+function timingSafeEqual(a: string, b: string): boolean {
+  const ab = new TextEncoder().encode(a);
+  const bb = new TextEncoder().encode(b);
+  if (ab.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ab.length; i++) diff |= ab[i] ^ bb[i];
+  return diff === 0;
+}
+
+// ---------- session verification (mirror of karmen-reports / karmen-finanzas) ----------
+const encoder = new TextEncoder();
+async function hmacHex(msg: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(SESSION_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return [...new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(msg)))].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+async function checkSession(token: string | null): Promise<"ok" | "missing" | "invalid" | "expired"> {
+  if (!SESSION_SECRET) return "invalid"; // fail-closed
+  if (!token) return "missing";
+  const dot = token.indexOf(".");
+  if (dot <= 0) return "invalid";
+  const expStr = token.slice(0, dot);
+  if (!/^\d+$/.test(expStr) || !timingSafeEqual(token.slice(dot + 1), await hmacHex(expStr))) return "invalid";
+  return Number(expStr) > Date.now() ? "ok" : "expired";
 }
 
 // Current calendar date in the restaurant's timezone. en-CA => YYYY-MM-DD, exactly
@@ -476,10 +496,11 @@ serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
   if (req.method !== "POST") return json({ ok: false, error: "POST only" }, 405);
 
-  const secret = req.headers.get("x-karmen-admin-secret");
-  if (!isAuthorized(secret)) {
-    logInBackground("menu_admin_unauthorized", { has_secret: !!secret });
-    return json({ ok: false, error: "Unauthorized" }, 401);
+  // session_* errors are what the hub reads to drop back to its login gate.
+  const session = await checkSession(req.headers.get("x-karmen-session"));
+  if (session !== "ok") {
+    logInBackground("menu_admin_unauthorized", { session });
+    return json({ ok: false, error: `session_${session}` }, 401);
   }
 
   let body: any;

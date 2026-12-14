@@ -378,9 +378,9 @@ allow_dynamic_registration = false
 verify_jwt = true
 
 [functions.karmen-menu-admin]
-# Write path (Stage 3). Same fail-closed posture as the gateway: verify_jwt on, so
-# callers must send Authorization: Bearer <anon JWT> in addition to the SEPARATE
-# x-karmen-admin-secret application secret. Pinned so a CLI deploy can't flip it off.
+# Write path (Stage 3). verify_jwt on, so callers must send Authorization: Bearer
+# <anon JWT>; every action also requires the hub session (x-karmen-session, G17,
+# 2026-12-14). Pinned so a CLI deploy can't flip it off.
 verify_jwt = true
 
 [edge_runtime]
