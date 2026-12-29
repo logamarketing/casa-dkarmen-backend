@@ -31,6 +31,7 @@ const KARMEN_ORDER_NOTIFY_URL = Deno.env.get("KARMEN_ORDER_NOTIFY_URL") ?? "";
 // via @BotFather; see docs/stage-A-order-integrity-design.md §5(a).
 const KARMEN_ALERT_BOT_TOKEN = Deno.env.get("KARMEN_ALERT_BOT_TOKEN") ?? "";
 const KARMEN_ALERT_CHAT_ID = Deno.env.get("KARMEN_ALERT_CHAT_ID") ?? "";
+const ALERT_TIMEOUT_MS = 3000;
 
 // Sinaloa (Guasave) is America/Mazatlan: UTC-7, no DST. "Today" MUST be
 // resolved here, never in UTC — after UTC-midnight (17:00 local) a UTC date
@@ -754,11 +755,11 @@ async function captureFailure(
   call_sid: string | null,
   event_type: string,
   payload: Record<string, unknown>,
-): Promise<{ captured: boolean; error?: string }> {
+): Promise<{ captured: boolean; id?: number; error?: string }> {
   try {
-    const { error } = await supabase.from("voice_events").insert({ call_sid, event_type, payload });
+    const { data, error } = await supabase.from("voice_events").insert({ call_sid, event_type, payload }).select("id").single();
     if (error) return { captured: false, error: String(error.message ?? error) };
-    return { captured: true };
+    return { captured: true, id: Number((data as any)?.id) };
   } catch (err: any) {
     return { captured: false, error: String(err?.message ?? err) };
   }
@@ -768,8 +769,13 @@ async function captureFailure(
 // called straight from this function, no n8n round-trip). If the credential
 // isn't provisioned yet, this returns that fact honestly instead of pretending
 // to have sent anything.
+let alertCredentialWarned = false;
 async function directAlert(text: string): Promise<{ sent: boolean; error?: string }> {
   if (!KARMEN_ALERT_BOT_TOKEN || !KARMEN_ALERT_CHAT_ID) {
+    if (!alertCredentialWarned) {
+      alertCredentialWarned = true;
+      console.warn("karmen-gateway: KARMEN_ALERT_BOT_TOKEN / KARMEN_ALERT_CHAT_ID not set; failure alerts are skipped");
+    }
     return { sent: false, error: "alert_credential_missing" };
   }
   try {
@@ -777,12 +783,41 @@ async function directAlert(text: string): Promise<{ sent: boolean; error?: strin
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ chat_id: KARMEN_ALERT_CHAT_ID, text }),
+      signal: AbortSignal.timeout(ALERT_TIMEOUT_MS),
     });
     if (!res.ok) return { sent: false, error: `telegram_http_${res.status}` };
     return { sent: true };
   } catch (err: any) {
-    return { sent: false, error: String(err?.message ?? err) };
+    // A network error's message carries the request URL, and the URL carries the bot token: never log it as is.
+    return { sent: false, error: String(err?.name === "TimeoutError" ? "telegram_timeout" : err?.message ?? err).split(KARMEN_ALERT_BOT_TOKEN).join("<token>") };
   }
+}
+
+// The live call never waits for Telegram: the alert runs after the response (waitUntil), and its outcome is its
+// own voice_events row ("failure_alert"), so a failed alert is visible instead of silent.
+function alertInBackground(call_sid: string | null, text: string, ref: Record<string, unknown>) {
+  const p = directAlert(text)
+    .then((r) => safeLog(call_sid, "failure_alert", { ...ref, sent: r.sent, error: r.error ?? null }))
+    .catch(() => {});
+  try {
+    (globalThis as any).EdgeRuntime?.waitUntil?.(p);
+  } catch {
+    // waitUntil unavailable: the alert still runs, may be cut off at shutdown.
+  }
+}
+
+// Plain Spanish for Edgar's phone: when, who (name + last 4 of the phone only) and where the full order is.
+function failureAlertText(title: string, fields: OrderFields, eventId: number | undefined, detail: string): string {
+  const cuando = new Intl.DateTimeFormat("es-MX", {
+    timeZone: MENU_TZ, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(new Date());
+  return [
+    title,
+    `Hora: ${cuando} (Mazatlán)`,
+    `Cliente: ${fields.cliente_nombre.slice(0, 40)} · tel. …${fields.telefono.slice(-4)}`,
+    `Registro: voice_events #${eventId ?? "NO SE GUARDÓ"}`,
+    detail,
+  ].join("\n");
 }
 
 // Kitchen notify: the NEW, notify-only n8n webhook (Telegram formatting only —
@@ -1530,13 +1565,13 @@ serve(async (req) => {
         // Telegram send, or real alert — proof, not production.
         if (simulateFailure === "db") {
           const cap = await captureFailure(call_sid, "order_submit_failed", { ...orderPayload, dry_run: true, simulated: true });
-          const alert = await directAlert(`[DRY RUN] Simulated DB failure — order would have been lost. Captured: ${cap.captured}`);
+          const alert = await directAlert(failureAlertText("🧪 PRUEBA — ⚠️ Pedido de voz NO se guardó", fieldCheck.fields, cap.id, "Es una prueba: no hay pedido real ni ticket de cocina."));
           return json({ ok: false, dry_run: true, simulated: "db_failure", captured: cap.captured, capture_error: cap.error, alert_sent: alert.sent, alert_error: alert.error, spoken_message: FAILURE_MESSAGE, instruction: "No pudimos registrar el pedido. Discúlpate con honestidad y ofrece pasar con una persona. NO confirmes el pedido." });
         }
         if (simulateFailure === "notify") {
           const notify = await notifyKitchen(orderPayload, true);
           const cap = await captureFailure(call_sid, "order_notify_failed", { ...orderPayload, dry_run: true, simulated: true, order_row_id: -1 });
-          const alert = await directAlert(`[DRY RUN] Simulated notify failure — order row would exist but kitchen not told. Captured: ${cap.captured}`);
+          const alert = await directAlert(failureAlertText("🧪 PRUEBA — ⚠️ Pedido de voz guardado, la cocina NO fue avisada", fieldCheck.fields, cap.id, "Es una prueba: no hay pedido real ni ticket de cocina."));
           return json({ ok: true, dry_run: true, simulated: "notify_failure", order_captured: true, kitchen_notify_failed: true, notify_attempts: notify.attempts, captured: cap.captured, alert_sent: alert.sent, spoken_message: CAPTURED_ONLY_MESSAGE, instruction: "El pedido quedó registrado pero no se pudo avisar a cocina. Di la frase honesta indicada; NO uses la confirmación completa de 'ha sido un placer'." });
         }
         return json({ ok: true, dry_run: true, order_row_id: -1, would_insert: orderPayload, spoken_message: SUCCESS_MESSAGE });
@@ -1558,8 +1593,8 @@ serve(async (req) => {
 
       if (newId == null) {
         const cap = await captureFailure(call_sid, "order_submit_failed", orderPayload);
-        const alert = await directAlert(`Karmen: DB insert FAILED for a customer order. call_sid=${call_sid ?? "?"} captured=${cap.captured}. Check voice_events.order_submit_failed.`);
-        logInBackground(call_sid, "submit_order", { service_date: serviceDate, conversation_id: conversationId, db_write_failed: true, captured: cap.captured, alert_sent: alert.sent });
+        alertInBackground(call_sid, failureAlertText("⚠️ Pedido de voz NO se guardó", fieldCheck.fields, cap.id, "Karmen le dijo que no quedó y ofreció pasarlo con una persona. Llámale."), { kind: "order_submit_failed", event_id: cap.id ?? null });
+        logInBackground(call_sid, "submit_order", { service_date: serviceDate, conversation_id: conversationId, db_write_failed: true, captured: cap.captured, event_id: cap.id ?? null, alert: "background" });
         return json({
           ok: false,
           spoken_message: FAILURE_MESSAGE,
@@ -1579,8 +1614,8 @@ serve(async (req) => {
       const notify = await notifyKitchen(orderPayload, simulateFailure === "notify");
       if (!notify.sent) {
         const cap = await captureFailure(call_sid, "order_notify_failed", { ...orderPayload, order_row_id: newId });
-        const alert = await directAlert(`Karmen: kitchen notify FAILED after ${notify.attempts} attempts for order #${newId}. call_sid=${call_sid ?? "?"} captured=${cap.captured}. Error: ${notify.error}`);
-        logInBackground(call_sid, "submit_order", { service_date: serviceDate, conversation_id: conversationId, order_row_id: newId, notify_failed: true, notify_error: notify.error, captured: cap.captured, alert_sent: alert.sent });
+        alertInBackground(call_sid, failureAlertText(`⚠️ Pedido de voz #${newId} guardado, la cocina NO fue avisada`, fieldCheck.fields, cap.id, "Pásalo a la cocina a mano."), { kind: "order_notify_failed", order_row_id: newId, event_id: cap.id ?? null });
+        logInBackground(call_sid, "submit_order", { service_date: serviceDate, conversation_id: conversationId, order_row_id: newId, notify_failed: true, notify_error: notify.error, captured: cap.captured, event_id: cap.id ?? null, alert: "background" });
         return json({
           ok: true,
           order_row_id: newId,

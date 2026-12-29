@@ -186,21 +186,21 @@ real hours, payment rules, the $20 delivery fee, and the promotions.
    Remaining: Edgar's two real calls (§3), the only end-to-end proof of webhook invocation.
 2. ~~**Corrected hours KB to live NOW?**~~ — **RESOLVED 2026-07-20**: authorized and
    applied standalone. See §4. (Live now states the correct hours and the Sunday closure.)
-3. **Failure-alert bot** — `KARMEN_ALERT_BOT_TOKEN` / `KARMEN_ALERT_CHAT_ID` are still
-   **unprovisioned**. Verified again 2026-07-20 (~14:45 MZT): no usable bot token exists in
-   loga-secrets, locally, or among n8n's telegramApi credentials — creating one takes
-   Edgar's Telegram account, so this cannot be done for him. Today a capture-worthy failure
-   is durably logged to `voice_events` but **no human is pinged**; the gateway reports
-   `alert_credential_missing` honestly rather than faking success.
-   **Edgar's exact steps (≈5 min):**
-   1. Telegram → **@BotFather** → `/newbot` → name `Karmen Alerts` → username e.g.
-      `KarmenAlertsBot` → copy the token.
-   2. From your own account, send the new bot any message (so it may message you back).
-   3. `supabase secrets set KARMEN_ALERT_BOT_TOKEN=<token> KARMEN_ALERT_CHAT_ID=7546093627 --project-ref edcjcehfedwxxucktxoj`
-      (7546093627 is your private chat id — the same one @Lopz2525bot already messages;
-      confirm via `curl https://api.telegram.org/bot<token>/getUpdates` after step 2.)
-   4. `supabase functions deploy karmen-gateway --project-ref edcjcehfedwxxucktxoj`
-      (redeploy re-reads env; `KARMEN_HOURS_ENFORCED=true` persists — enforcement stays on).
+3. **Failure-alert bot** — **2026-12-29: reuses Edgar's existing bot** (n8n credential
+   "T Lgram", the same bot as "Karmen — Alerta Pedido Sin Confirmar"); no new bot. Chat
+   `7546093627`. Branch `alerta-voz` made the alert safe before the secrets go in: 3 s timeout,
+   sent after the caller's answer (`alertInBackground`, outcome in `voice_events.failure_alert`),
+   plain Spanish with time, name, last 4 digits and the `voice_events` id, token never in an
+   error, missing secrets logged once. Order matters: **deploy the new gateway first, then set
+   the secrets** (v45 with secrets would wait on Telegram with no limit). Edgar runs this in his
+   own Terminal window (zsh; `read -p` does not work in zsh), never through Claude:
+   `read -s "T?Pega el token del bot y presiona Enter: "; echo; supabase secrets set KARMEN_ALERT_BOT_TOKEN="$T" KARMEN_ALERT_CHAT_ID=7546093627 --project-ref edcjcehfedwxxucktxoj; unset T`
+   (token from @BotFather → /mybots → the bot → API Token; n8n cannot show it). Secrets are
+   normally picked up without a redeploy; if the proof still says `alert_credential_missing`,
+   redeploy the same bytes. Proof: `dry_run:true` + `simulate_failure:"db"`
+   (no RPC, no kitchen notify). **Shared-bot risk:** revoking that token stops this alert and
+   the "sin confirmar" alert together. Branch `voz-como-whatsapp` must rebase onto this before
+   any gateway deploy (see its `docs/REBASE-BEFORE-DEPLOY.md`).
 4. ~~**Test rows in `ordenes_agente_voz`**~~ — **CLEANED 2026-07-20** (owner-authorized).
    Deleted ids **104, 105, 106, 110–117** (11 rows: STAGE-A-TEST-PROOF, Juan Pérez ×4,
    Ulises López ×4, Unisys Locos, Denise). Full pre-delete snapshot at
