@@ -26,6 +26,21 @@ const cases: { name: string; body: { metodo_de_pago: string; cash_amount?: unkno
   { name: 'note + "500"/140', body: { metodo_de_pago: "cash", cash_amount: "500", notes: "sin cebolla" }, total: 140, notas: "sin cebolla · Paga con $500 — cambio $360", cash_amount: "500" },
   { name: "pickup card, no cash", body: { metodo_de_pago: "card", notes: "" }, total: 140, notas: "N/A", cash_amount: null },
   { name: "card + note", body: { metodo_de_pago: "card", notes: "sin cebolla" }, total: 140, notas: "sin cebolla", cash_amount: null },
+  // Spoken forms (prevention, 30-dic follow-up): normalized, and the ticket gets the plain number.
+  { name: '"500 pesos"/140', body: { metodo_de_pago: "cash", cash_amount: "500 pesos", notes: "" }, total: 140, notas: "Paga con $500 — cambio $360", cash_amount: "500" },
+  { name: '"$500"/140', body: { metodo_de_pago: "cash", cash_amount: "$500", notes: "" }, total: 140, notas: "Paga con $500 — cambio $360", cash_amount: "500" },
+  { name: '"500.00"/140', body: { metodo_de_pago: "cash", cash_amount: "500.00", notes: "" }, total: 140, notas: "Paga con $500 — cambio $360", cash_amount: "500" },
+  { name: '"1,000"/140', body: { metodo_de_pago: "cash", cash_amount: "1,000", notes: "" }, total: 140, notas: "Paga con $1000 — cambio $860", cash_amount: "1000" },
+  { name: '" 200 "/150', body: { metodo_de_pago: "cash", cash_amount: " 200 ", notes: "" }, total: 150, notas: "Paga con $200 — cambio $50", cash_amount: "200" },
+  { name: '"$ 500 MXN"/140', body: { metodo_de_pago: "cash", cash_amount: "$ 500 MXN", notes: "" }, total: 140, notas: "Paga con $500 — cambio $360", cash_amount: "500" },
+  { name: '"500.50"/140', body: { metodo_de_pago: "cash", cash_amount: "500.50", notes: "" }, total: 140, notas: "Paga con $500.50 — cambio $360.50", cash_amount: "500.50" },
+  { name: '"quinientos"', body: { metodo_de_pago: "cash", cash_amount: "quinientos", notes: "" }, total: 140, notas: "N/A", cash_amount: null },
+  { name: '"-200"', body: { metodo_de_pago: "cash", cash_amount: "-200", notes: "" }, total: 140, notas: "N/A", cash_amount: null },
+  { name: '"200 o 500"', body: { metodo_de_pago: "cash", cash_amount: "200 o 500", notes: "" }, total: 140, notas: "N/A", cash_amount: null },
+  { name: '"200 500"', body: { metodo_de_pago: "cash", cash_amount: "200 500", notes: "" }, total: 140, notas: "N/A", cash_amount: null },
+  { name: '"1,5" (decimal comma)', body: { metodo_de_pago: "cash", cash_amount: "1,5", notes: "" }, total: 140, notas: "N/A", cash_amount: null },
+  { name: '"$" alone', body: { metodo_de_pago: "cash", cash_amount: "$", notes: "" }, total: 140, notas: "N/A", cash_amount: null },
+  { name: 'card + "500 pesos"', body: { metodo_de_pago: "card", cash_amount: "500 pesos", notes: "" }, total: 140, notas: "N/A", cash_amount: null },
 ];
 
 const table: string[] = [];
