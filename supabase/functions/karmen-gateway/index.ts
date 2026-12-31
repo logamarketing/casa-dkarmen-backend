@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { cashPayment, notasConPago, notifyBody } from "./cash.ts";
 
 // Casa D'Karmen voice gateway — the read path for the "Karmen" ElevenLabs
 // agent. One action, get_daily_menu: returns TODAY's available menu from
@@ -1505,6 +1506,10 @@ serve(async (req) => {
       }).format(nowMs);
       const diaDeLaSemana = new Intl.DateTimeFormat("es-MX", { weekday: "long", timeZone: MENU_TZ }).format(nowMs);
 
+      // Cash: the bill the customer pays with, so the driver leaves with change. It goes into notas (database +
+      // Ventas) and, as cash_amount, into the kitchen ticket. Reads quote.total; never changes any amount.
+      const pago = cashPayment(fieldCheck.fields.metodo_de_pago, fieldCheck.fields.cash_amount, quote.total);
+
       const orderPayload = {
         cliente_nombre: fieldCheck.fields.cliente_nombre,
         telefono: fieldCheck.fields.telefono,
@@ -1512,7 +1517,7 @@ serve(async (req) => {
         platillos_consumidos: { items: platillos.concat(desayunoLines.map((l) => ({ nombre: l.nombre, precio: l.unit_price, cantidad: l.cantidad }))) },
         bebidas,
         precio_total: quote.total,
-        notas: fieldCheck.fields.notes || "N/A",
+        notas: notasConPago(fieldCheck.fields.notes, pago),
         proveniencia: "Agente de Voz",
         metodo_de_pago: fieldCheck.fields.metodo_de_pago,
         modalidad: fieldCheck.fields.modalidad,
@@ -1569,7 +1574,7 @@ serve(async (req) => {
           return json({ ok: false, dry_run: true, simulated: "db_failure", captured: cap.captured, capture_error: cap.error, alert_sent: alert.sent, alert_error: alert.error, spoken_message: FAILURE_MESSAGE, instruction: "No pudimos registrar el pedido. Discúlpate con honestidad y ofrece pasar con una persona. NO confirmes el pedido." });
         }
         if (simulateFailure === "notify") {
-          const notify = await notifyKitchen(orderPayload, true);
+          const notify = await notifyKitchen(notifyBody(orderPayload, pago), true);
           const cap = await captureFailure(call_sid, "order_notify_failed", { ...orderPayload, dry_run: true, simulated: true, order_row_id: -1 });
           const alert = await directAlert(failureAlertText("🧪 PRUEBA — ⚠️ Pedido de voz guardado, la cocina NO fue avisada", fieldCheck.fields, cap.id, "Es una prueba: no hay pedido real ni ticket de cocina."));
           return json({ ok: true, dry_run: true, simulated: "notify_failure", order_captured: true, kitchen_notify_failed: true, notify_attempts: notify.attempts, captured: cap.captured, alert_sent: alert.sent, spoken_message: CAPTURED_ONLY_MESSAGE, instruction: "El pedido quedó registrado pero no se pudo avisar a cocina. Di la frase honesta indicada; NO uses la confirmación completa de 'ha sido un placer'." });
@@ -1611,7 +1616,7 @@ serve(async (req) => {
         logInBackground(call_sid, "submit_order", { service_date: serviceDate, order_row_id: newId, no_conversation_id: true, note: "idempotency not enforceable for this call" });
       }
 
-      const notify = await notifyKitchen(orderPayload, simulateFailure === "notify");
+      const notify = await notifyKitchen(notifyBody(orderPayload, pago), simulateFailure === "notify");
       if (!notify.sent) {
         const cap = await captureFailure(call_sid, "order_notify_failed", { ...orderPayload, order_row_id: newId });
         alertInBackground(call_sid, failureAlertText(`⚠️ Pedido de voz #${newId} guardado, la cocina NO fue avisada`, fieldCheck.fields, cap.id, "Pásalo a la cocina a mano."), { kind: "order_notify_failed", order_row_id: newId, event_id: cap.id ?? null });
